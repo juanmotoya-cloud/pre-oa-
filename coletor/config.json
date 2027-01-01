@@ -1,0 +1,24 @@
+{
+ "colunas": {
+  "descricao": ["descricao","descricao_item","xprod","produto"],
+  "preco": ["valor_unitario","preco","vuncom","valor"],
+  "data": ["data_emissao","data","dhemi"],
+  "mercado": ["nome_fantasia","razao_social","emitente","xnome"],
+  "bairro": ["bairro","xbairro"],
+  "endereco": ["endereco","logradouro","xlgr"],
+  "cnpj": ["cnpj","cnpj_emitente"],
+  "municipio": ["municipio","xmun"],
+  "ean": ["gtin","ean","cean"]
+ },
+ "produtos": [
+  ["arroz","Arroz","kg","^arroz"],["feijao","Feijão carioca","kg","feij.*carioca"],
+  ["acucar","Açúcar cristal","kg","acucar.*cristal"],["oleo","Óleo de soja","l","oleo.*soja"],
+  ["feijao-preto","Feijão preto","kg","feij.*preto"],["feijao-rajado","Feijão rajado","kg","feij.*rajado"],["acucar-refinado","Açúcar refinado","kg","acucar.*refinado"],
+  ["leite","Leite UHT","l","leite.*(uht|longa vida)"],["leite-po","Leite em pó","kg","leite.*po\\b"],
+  ["cafe","Café","kg","^cafe"],["farinha","Farinha de mandioca","kg","farinha.*(mandioca|dagua|d.agua)"],
+  ["trigo","Farinha de trigo","kg","farinha.*trigo"],["macarrao","Macarrão espaguete","kg","(macarrao|mac\\.).*espag"],
+  ["margarina","Margarina","kg","^margarina"],["sal","Sal refinado","kg","^sal.*refinado"],
+  ["biscoito","Biscoito","kg","^(bisc|bolacha)"],["goma","Goma de tapioca","kg","(goma|tapioca)"],
+  ["sardinha","Sardinha","kg","sardinha"],["salsicha","Salsicha","kg","salsicha"]
+ ]
+}
