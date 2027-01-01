@@ -16,16 +16,24 @@ const seguro = t => t.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 const daRegiao = lista => { const z = ZONAS[zona] || (zona.startsWith('Zona ') ? zona : '');
   return lista.filter(m => !zona || (z ? m.zona === z : m.bairro === zona)).sort((a, b) => (b.bairro === zona) - (a.bairro === zona)); };
 const mercados = () => daRegiao(MERCADOS);
-const preco = (produto, mercado) => precos.find(p => p.produto === produto && p.mercado === mercado);
+// Índice produto -> mercado -> preço, refeito só quando chegam dados novos (evita travar a tela).
+let indexado, porProduto, menores;
+const indicePrecos = () => { if (indexado !== precos) { porProduto = new Map(); menores = new Map(); indexado = precos;
+  for (const p of precos) { let m = porProduto.get(p.produto); if (!m) porProduto.set(p.produto, m = new Map()); if (!m.has(p.mercado)) m.set(p.mercado, p); } }
+  return porProduto; };
+const precosDe = id => [...(indicePrecos().get(id)?.values() || [])];
+const preco = (produto, mercado) => indicePrecos().get(produto)?.get(mercado);
 const pago = o => o.pacote || o.valor;
 const medida = { kg: 'quilo', l: 'litro' };
 const tamanhoDe = (o, p) => p.unidade === 'un' ? '1 unidade' : o.tamanho ? `embalagem de ${o.tamanho}` : 'tamanho não informado';
 const rendimento = (o, p) => medida[p.unidade || 'kg'] ? `1 ${medida[p.unidade || 'kg']} sai por ${dinheiro(o.valor)}` : '';
-const menor = produto => { const v = mercados().map(m => preco(produto, m.id)).filter(Boolean).map(pago).filter(x => x != null); return v.length ? Math.min(...v) : null; };
+const menor = produto => { indicePrecos(); const chave = zona + '|' + produto;
+  if (!menores.has(chave)) { const v = mercados().map(m => preco(produto, m.id)).filter(Boolean).map(pago).filter(x => x != null); menores.set(chave, v.length ? Math.min(...v) : null); }
+  return menores.get(chave); };
 
 const nomeMarca = p => [p.marca || 'Marca não identificada', p.tamanho].filter(Boolean).join(' · ');
 // oferta mais barata do produto no bairro escolhido
-const melhorOferta = id => precos.filter(p => p.produto === id && mercados().some(m => m.id === p.mercado)).sort((a, b) => pago(a) - pago(b))[0];
+const melhorOferta = id => precosDe(id).filter(p => mercados().some(m => m.id === p.mercado)).sort((a, b) => pago(a) - pago(b))[0];
 
 // "Sem preço" vale para o bairro ou zona escolhida. Na cesta básica esses produtos não aparecem.
 const visivel = (p, c) => c?.id !== 'cesta' || menor(p.id) != null;
@@ -131,7 +139,7 @@ const telas = {
   busca(cat) {
     const termo = limpar($('#campo-busca').value.trim());
     const categoria = CATEGORIAS.find(c => c.id === cat);
-    const achados = PRODUTOS.filter(p => (!categoria || categoria.tem(p) && visivel(p, categoria)) && (() => { const texto = limpar([p.nome, ...precos.filter(x => x.produto === p.id).map(x => x.marca || '')].join(' '));
+    const achados = PRODUTOS.filter(p => (!categoria || categoria.tem(p) && visivel(p, categoria)) && (() => { const texto = limpar([p.nome, ...precosDe(p.id).map(x => x.marca || '')].join(' '));
       return termo.split(/\s+/).every(t => texto.includes(t.length > 3 ? t.replace(/s$/, '') : t)); })()).sort(comPrecoPrimeiro);
     const chips = [{ id: '', nome: 'Todos' }, ...CATEGORIAS].map(c => { const sim = (categoria?.id || '') === c.id;
       return `<a class="botao ${sim ? 'principal' : ''}" ${sim ? 'aria-current="page"' : ''} href="#busca${c.id ? '/' + c.id : ''}">${c.nome}</a>`; }).join('');
@@ -274,17 +282,24 @@ function listarBairros() {
 listarBairros();
 desenhar();
 
-if (!demo) carregarDados().then(d => {
+function aplicar(d) {
   carregando = false;
-  if (!d.produtos.length) { desenhar(); return avisar('Nenhum preço publicado ainda.'); }
   PRODUTOS.splice(0, PRODUTOS.length, ...d.produtos);
   MERCADOS.splice(0, MERCADOS.length, ...d.mercados);
   precos = d.precos;
   zona = salvo('zona', '');
-  for (const id in lista) if (!PRODUTOS.some(p => p.id === id)) delete lista[id];
   listarBairros();
   desenhar();
-}).catch(erro => { carregando = false; desenhar(); console.error(erro); avisar('Sem conexão com os preços. Recarregue a página para tentar de novo.'); });
+}
+if (!demo) {
+  const guardados = dadosSalvos(); // mostra a última consulta na hora e atualiza por trás
+  if (guardados) aplicar(guardados);
+  carregarDados().then(d => {
+    if (!d.produtos.length) { carregando = false; desenhar(); return avisar('Nenhum preço publicado ainda.'); }
+    for (const id in lista) if (!d.produtos.some(p => p.id === id)) delete lista[id];
+    aplicar(d);
+  }).catch(erro => { carregando = false; desenhar(); console.error(erro); avisar('Sem conexão com os preços. Recarregue a página para tentar de novo.'); });
+}
 
 if (!('BarcodeDetector' in window)) $('.leitor').hidden = true;
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
