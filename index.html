@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PreçoAí — Compare preços perto de você</title>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/icones.css">
+</head>
+<body>
+  <header class="topo">
+    <a class="marca" href="#inicio">PreçoAí</a>
+    <form id="form-busca" role="search">
+      <input id="busca" type="search" placeholder="Buscar arroz, feijão, leite…" aria-label="Buscar alimento">
+      <button type="button" class="redondo" onclick="document.getElementById('foto-codigo').click()" aria-label="Ler código de barras"><i class="ic-camera"></i></button>
+      <input id="foto-codigo" type="file" accept="image/*" capture="environment" hidden>
+    </form>
+    <select id="zona" aria-label="Bairro de Manaus"></select>
+    <button class="redondo" data-aviso="Nenhuma notificação." aria-label="Notificações"><i class="ic-bell"></i></button>
+  </header>
+  <main id="tela"></main>
+  <nav class="menu">
+    <a href="#inicio">Início</a><a href="#busca">Buscar</a><a href="#lista">Lista <b id="qtd"></b></a><a href="#perfil">Perfil</a>
+  </nav>
+  <footer>Dados de produtos: <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> (ODbL)</footer>
+  <div id="aviso" role="status"></div>
+  <script src="js/dados.js"></script>
+  <script src="js/marca.js"></script>
+  <script src="js/firebase.js"></script>
+  <script src="js/openfoodfacts.js"></script>
+  <script src="js/anuncios.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
