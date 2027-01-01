@@ -6,6 +6,18 @@ service cloud.firestore {
     match /produtos/{doc}         { allow read: if true; allow write: if false; }
     match /precos/{doc}           { allow read: if true; allow write: if false; }
     match /estabelecimentos/{doc} { allow read: if true; allow write: if false; }
+    // Preços digitados em admin.html: todos leem, só o seu UID grava.
+    function admin() { return request.auth != null && request.auth.uid == 'COLE_SEU_UID_AQUI'; }
+    match /precos_manuais/{doc} {
+      allow read: if true;
+      allow delete: if admin();
+      allow create: if admin()
+        && request.resource.data.keys().hasOnly(['produtoId','nome','marca','unidade','quantidade','preco','mercado','bairro','endereco','dataConsulta'])
+        && request.resource.data.preco is number && request.resource.data.preco > 0 && request.resource.data.preco < 10000
+        && request.resource.data.quantidade is number && request.resource.data.quantidade > 0
+        && request.resource.data.nome is string && request.resource.data.nome.size() <= 60
+        && request.resource.data.dataConsulta == request.time;
+    }
     match /{outros=**}            { allow read, write: if false; }
   }
 }
