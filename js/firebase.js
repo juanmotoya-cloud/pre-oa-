@@ -12,35 +12,75 @@ const firebaseConfig = {
 const CHAVE_APP_CHECK = ''; // cole aqui a chave de site do reCAPTCHA Enterprise
 const COLECAO = 'resumo'; // um documento por produto, gravado pelo sincronizar-firestore.js
 
-const CACHE = 'precoai:front:v4';
+const CACHE = 'precoai:front:v11';
 const seguroTexto = t => String(t ?? '').replace(/[<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
+// Junta os preços digitados em admin.html com os da SEFAZ.
+function juntar(docs, manuais) {
+  const igual = (a, b) => semAcento(a).trim() === semAcento(b).trim();
+  for (const x of manuais) {
+    let doc = docs.find(d => d.id === x.produtoId);
+    if (!doc) docs.push(doc = { id: x.produtoId, d: { nome: x.nome, unidadeComparacao: x.unidade, ofertas: [] } });
+    // usa o mesmo código do mercado da SEFAZ, para ele não aparecer duas vezes
+    const achado = docs.flatMap(d => d.d.ofertas || []).find(o => !o.manual && igual(fantasia(o.mercado), x.mercado) && igual(o.bairro, x.bairro));
+    const est = achado?.estabelecimentoId || `manual-${x.mercado}-${x.endereco}`;
+    const data = x.dataConsulta?.toDate ? x.dataConsulta.toDate() : new Date(x.dataConsulta);
+    const quando = o => o.dataConsulta?.toDate ? o.dataConsulta.toDate() : new Date(o.dataConsulta);
+    // o preço mais novo substitui o antigo da mesma embalagem
+    const ofertas = doc.d.ofertas || [];
+    if (ofertas.some(o => o.estabelecimentoId === est && Number(o.quantidade) === x.quantidade && quando(o) > data)) continue;
+    doc.d = { ...doc.d, ofertas: [...ofertas.filter(o => !(o.estabelecimentoId === est && Number(o.quantidade) === x.quantidade)),
+      { manual: true, estabelecimentoId: est, mercado: x.mercado, bairro: x.bairro, endereco: x.endereco, preco: x.preco, precoReferencia: x.preco / x.quantidade, quantidade: x.quantidade, marca: x.marca, dataConsulta: data }] };
+  }
+  return docs;
+}
 
 function converter(docs) {
   const produtos = [], mercados = new Map(), precos = new Map(), limite = Date.now() - 7 * 86400000;
   for (const { id, d } of docs) {
     const unidade = d.unidadeComparacao || 'kg';
     const chave = encodeURIComponent(id);
-    produtos.push({ id: chave, nome: seguroTexto(d.nome || id), unidade: seguroTexto(unidade), cat: seguroTexto(d.categoriaId), cesta: d.cesta === true, ean: String(d.ean || d.codigoBarras || d.gtin || ''), marca: seguroTexto(d.marca || ''), imagem: d.imagem || d.imageUrl || d.image_url || '' });
+    const grupos = new Map(); // um produto para cada marca e tamanho
     for (const o of d.ofertas || []) {
       const valor = Number(unidade === 'un' ? o.preco : o.precoReferencia);
       const quando = o.dataConsulta?.toDate ? o.dataConsulta.toDate() : new Date(o.dataConsulta);
       if (!(valor > 0) || !o.estabelecimentoId || !(quando.getTime() >= limite)) continue;
       const m = seguroTexto(o.estabelecimentoId);
-      if (!mercados.has(m)) mercados.set(m, { id: m, nome: seguroTexto(o.mercado || 'Mercado'), bairro: seguroTexto(o.bairro || 'Sem bairro'), end: seguroTexto(o.endereco), logo: logoDe(o.mercado) });
-      const k = chave + '|' + m;
+      // "CIDADE NOVA" e "Cidade Nova" viram o mesmo bairro, senão o filtro por zona esconde o mercado
+      const bairro = Object.keys(ZONAS).find(b => semAcento(b) === semAcento(o.bairro).trim()) || o.bairro;
+      if (!mercados.has(m)) mercados.set(m, { id: m, nome: seguroTexto(fantasia(o.mercado) || 'Mercado'), zona: ZONAS[bairro] || '', bairro: seguroTexto(bairro || 'Sem bairro'), end: seguroTexto(o.endereco), logo: logoDe(fantasia(o.mercado)) });
       const det = analisarDescricao(o.nomeEncontrado, d.nome, unidade, o.quantidade);
-      if (!precos.has(k) || valor < precos.get(k).valor) precos.set(k, { marca: seguroTexto(det.marca), tamanho: det.tamanho, pacote: Number(o.preco), produto: chave, mercado: m, valor, data: quando.toISOString().slice(0, 10), origem: 'SEFAZ/AM' });
+      const marca = marcaDe(o, det), tipo = tipoDe(o.nomeEncontrado, d.nome);
+      const id2 = [chave, semAcento(`${marca}-${tipo}-${det.tamanho}`).replace(/[^a-z0-9]+/g, '-')].join('~');
+      if (!grupos.has(id2)) grupos.set(id2, { marca, tipo, tamanho: det.tamanho });
+      const k = id2 + '|' + m;
+      const pago = Number(o.preco) > 0 ? Number(o.preco) : valor;
+      const nova = { desc: seguroTexto(o.nomeEncontrado), marca: seguroTexto(marca), tamanho: det.tamanho, pacote: pago, produto: id2, mercado: m, valor, data: quando.toLocaleDateString('en-CA', { timeZone: 'America/Manaus' }), origem: o.manual ? 'PreçoAí' : 'SEFAZ/AM' };
+      // guarda a embalagem mais barata e, à parte, a que rende mais
+      const a = precos.get(k), rende = !a || valor < a.rende.valor ? nova : a.rende;
+      precos.set(k, { ...(!a || pago < a.pacote ? nova : a), rende });
     }
+    const nomeBase = String(d.nome || id).replace(/\s*\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l)\b/i, '').trim();
+    for (const [id2, g] of grupos) produtos.push({ id: id2, unidade: seguroTexto(unidade), cat: seguroTexto(d.categoriaId), cesta: d.cesta === true,
+      nome: seguroTexto([nomeBase, g.marca || '(marca não informada)', g.tipo, g.tamanho].filter(Boolean).join(' ')),
+      ean: grupos.size === 1 ? String(d.ean || d.codigoBarras || d.gtin || '') : '', marca: seguroTexto(g.marca), imagem: grupos.size === 1 ? d.imagem || d.imageUrl || d.image_url || '' : '' });
   }
   return { produtos, mercados: [...mercados.values()], precos: [...precos.values()] };
 }
 
-function logoDe(nome = '') {
-  const marcas = { vitoria: 'Vitoria.png', 'nova era': 'NovaEra.png', atacadao: 'Atacadao.svg', baratao: 'BarataodaCarne.png', juma: 'Juma.png', coema: 'Coema.png', vidal: 'SuperVidal.png', assai: 'Assai.png', emporio: 'EmporioDB.png', 'db ': 'DB.png' };
-  const n = nome.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase() + ' ';
-  const marca = Object.keys(marcas).find(k => new RegExp('\\b' + k).test(n));
-  return marca ? 'img/logos/' + marcas[marca] : null;
-}
+// Grafia única de cada marca, para "ITAMBE" e "Itambé" serem a mesma.
+const MARCAS = ['Itambé', 'Elegê', 'Piracanjuba', 'Ninho', 'Italac', 'Camponesa', 'CCGL', 'Itamarati', 'Premiére', 'Santa Isabel', 'União', 'Caravelas', 'Da Barra', 'Guarani', 'Sonora', 'Doce Dia', 'Kicaldo', 'Dona Dê'];
+const marcaDe = (o, det) => { const texto = semAcento(`${o.manual ? o.marca : o.nomeEncontrado}`);
+  return MARCAS.find(x => new RegExp(`\\b${semAcento(x)}\\b`).test(texto))
+    || String(o.manual ? o.marca || '' : det.marca).replace(/\b(po|inst\w*|lata|sache|diversos)\b/gi, '').replace(/\s+/g, ' ').trim(); };
+// Variedades que não podem ser comparadas entre si.
+const TIPOS = [['semidesnatado', /\bsemi/], ['desnatado', /\bdesn/], ['zero lactose', /lactose|\bz ?lac/]];
+const tipoDe = (descricao, nome) => TIPOS.filter(([t, r]) => r.test(semAcento(descricao)) && !semAcento(nome).includes(t)).map(([t]) => t)[0] || '';
+const semAcento = t => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+// Razão social -> nome fantasia. Acrescente outras conforme aparecerem na SEFAZ.
+const fantasia = n => /j\.? ?a\.? gomes/.test(semAcento(n)) ? 'Vitória Supermercados' : n;
+const LOGOS = {"vitoria": "img/logos/Vitoria.webp", "nova era": "img/logos/NovaEra.webp", "baratao": "img/logos/BarataodaCarne.webp", "juma": "img/logos/Juma.webp", "coema": "img/logos/Coema.webp", "vidal": "img/logos/SuperVidal.webp", "assai": "img/logos/Assai.webp", "emporio": "img/logos/EmporioDB.webp", "db": "img/logos/DB.webp", "carrefour": "img/logos/Carrefour.webp", "patio": "img/logos/PatioGourmet.webp", "queiroz": "img/logos/Queiroz.webp", "cezar": "img/logos/Cesar.webp", "atacadao": "img/logos/Atacadao.svg"};
+const logoDe = n => LOGOS[Object.keys(LOGOS).find(k => new RegExp('\\b' + k + '\\b').test(semAcento(n)))] || null;
 
 async function carregarDados() {
   let salvo = null;
@@ -54,10 +94,11 @@ async function carregarDados() {
       const ac = await import(base + 'app-check.js');
       ac.initializeAppCheck(app, { provider: new ac.ReCaptchaEnterpriseProvider(CHAVE_APP_CHECK), isTokenAutoRefreshEnabled: true });
     }
-    if (location.protocol.startsWith('http')) import(base + 'analytics.js').then(async a => { if (await a.isSupported()) a.getAnalytics(app); }).catch(() => {});
+    if (localStorage.getItem('cookies') === '"todos"') import(base + 'analytics.js').then(async a => { if (await a.isSupported()) a.getAnalytics(app); }).catch(() => {});
     const fs = await import(base + 'firestore.js');
     const snap = await fs.getDocs(fs.collection(fs.getFirestore(app), COLECAO));
-    const dados = converter(snap.docs.map(x => ({ id: x.id, d: x.data() })));
+    const manuais = await fs.getDocs(fs.collection(fs.getFirestore(app), 'precos_manuais')).then(s => s.docs.map(x => x.data())).catch(() => []);
+    const dados = converter(juntar(snap.docs.map(x => ({ id: x.id, d: x.data() })), manuais));
     if (dados.produtos.length) try { localStorage.setItem(CACHE, JSON.stringify({ quando: Date.now(), dados })); } catch {}
     return dados;
   } catch (erro) {
