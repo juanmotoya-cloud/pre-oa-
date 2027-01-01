@@ -1,0 +1,29 @@
+name: Coletar preços SEFAZ/AM
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 10 * * *'   # 06:00 em Manaus
+permissions:
+  contents: read
+concurrency: coletar-precos
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install --no-save firebase-admin@13
+      - name: Baixar dados abertos
+        env:
+          URL: ${{ vars.SEFAZ_CSV_URL }}
+        run: |
+          test -n "$URL" || { echo "Crie a variável SEFAZ_CSV_URL (veja COLETOR_SEFAZ.md)"; exit 1; }
+          curl -fL --retry 3 "$URL" -o dados
+          if file dados | grep -q Zip; then unzip -p dados > dados.csv; elif file dados | grep -q gzip; then mv dados dados.csv.gz; else mv dados dados.csv; fi
+      - name: Processar e gravar
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          CODIFICACAO: ${{ vars.SEFAZ_CODIFICACAO }}
+        run: node coletor/coletar.js dados.csv*
